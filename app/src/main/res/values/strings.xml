@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">La Mer Medispa</string>
+    <string name="app_name">LA MERÉ</string>
     <string name="app_domain">https://lamerspa.ezs.vn</string>
     <string name="default_notification_channel_id">default</string>
     <string name="title_activity_camera">CameraActivity</string>

@@ -27,7 +27,6 @@ import org.json.JSONObject;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.core.content.FileProvider;
-import android.telephony.SmsManager;
 import android.telephony.TelephonyManager;
 import android.util.Base64;
 import android.util.Log;
@@ -52,7 +51,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -115,13 +113,7 @@ public class App21 {
             if (c.has("params"))
                 rs.params = c.getString("params");
 
-
-            Method method = App21.class.getDeclaredMethod(rs.sub_cmd, Result.class);
-
-
-            if (method.equals(null)) throw new Throwable("NO_" + rs.sub_cmd);
-            method.setAccessible(true);
-            method.invoke(this, rs);
+            dispatchCommand(rs);
 
         } catch (Throwable tx) {
             //nothing to do
@@ -130,6 +122,112 @@ public class App21 {
             rs.error = tx.toString();
             rs.data = "";
             App21Result(rs);
+        }
+    }
+
+    private void dispatchCommand(Result rs) throws Throwable {
+        switch (rs.sub_cmd) {
+            case "REBOOT":
+                REBOOT(rs);
+                return;
+            case "BACKGROUND":
+                BACKGROUND(rs);
+                return;
+            case "SET_BADGE":
+                SET_BADGE(rs);
+                return;
+            case "OPEN_QRCODE":
+                OPEN_QRCODE(rs);
+                return;
+            case "FINISH_ACTIVITY":
+                FINISH_ACTIVITY(rs);
+                return;
+            case "CAMERA":
+                CAMERA(rs);
+                return;
+            case "FILE":
+                FILE(rs);
+                return;
+            case "DELETE_FILE":
+                DELETE_FILE(rs);
+                return;
+            case "REQUIRE_PERMISSIONS":
+                REQUIRE_PERMISSIONS(rs);
+                return;
+            case "LOCATION":
+                LOCATION(rs);
+                return;
+            case "DOWNLOAD":
+                DOWNLOAD(rs);
+                return;
+            case "GET_DOWNLOADED":
+                GET_DOWNLOADED(rs);
+                return;
+            case "CLEAR_DOWNLOAD":
+                CLEAR_DOWNLOAD(rs);
+                return;
+            case "POST_TO_SERVER":
+                POST_TO_SERVER(rs);
+                return;
+            case "NOTI":
+                NOTI(rs);
+                return;
+            case "NOTI_DATA":
+                NOTI_DATA(rs);
+                return;
+            case "CLEAR_WEBVIEW_DATA":
+                CLEAR_WEBVIEW_DATA(rs);
+                return;
+            case "GET_PHONE":
+                GET_PHONE(rs);
+                return;
+            case "SEND_SMS":
+                SEND_SMS(rs);
+                return;
+            case "ALARM_NOTI":
+                ALARM_NOTI(rs);
+                return;
+            case "GET_SERVER_NOTI":
+                GET_SERVER_NOTI(rs);
+                return;
+            case "IMAGE_ROTATE":
+                IMAGE_ROTATE(rs);
+                return;
+            case "VIBRATOR":
+                VIBRATOR(rs);
+                return;
+            case "WV_VISIBLE":
+                WV_VISIBLE(rs);
+                return;
+            case "GET_TEXT":
+                GET_TEXT(rs);
+                return;
+            case "RECORD_AUDIO":
+                RECORD_AUDIO(rs);
+                return;
+            case "RECORD_VIDEO":
+                RECORD_VIDEO(rs);
+                return;
+            case "BROWSER":
+                BROWSER(rs);
+                return;
+            case "GET_INFO":
+                GET_INFO(rs);
+                return;
+            case "TEL":
+                TEL(rs);
+                return;
+            case "SHARE_OPEN":
+                SHARE_OPEN(rs);
+                return;
+            case "KEY":
+                KEY(rs);
+                return;
+            case "GET_NOTI_TOKEN":
+                GET_NOTI_TOKEN(rs);
+                return;
+            default:
+                throw new NoSuchMethodException("NO_" + rs.sub_cmd);
         }
     }
 
@@ -441,9 +539,25 @@ public class App21 {
     }
 
     Bitmap fromFile(File file) {
-
         String filePath = file.getPath();
-        return BitmapFactory.decodeFile(filePath);
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(filePath, bounds);
+
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = calculateInSampleSize(bounds, 2048, 2048);
+        return BitmapFactory.decodeFile(filePath, options);
+    }
+
+    private int calculateInSampleSize(BitmapFactory.Options options, int reqWidth, int reqHeight) {
+        int height = options.outHeight;
+        int width = options.outWidth;
+        int inSampleSize = 1;
+
+        while ((height / inSampleSize) > reqHeight || (width / inSampleSize) > reqWidth) {
+            inSampleSize *= 2;
+        }
+        return Math.max(1, inSampleSize);
     }
 
     void CAMERA(final Result result) {
@@ -780,30 +894,70 @@ public class App21 {
     }
 
     void SEND_SMS(final Result result) {
-        final String SEND_SMS = Manifest.permission.SEND_SMS;
-        _PERMISSION(result, SEND_SMS, new Runnable() {
+        final SMS sms = parseSMSParams(result.params);
+        if (sms == null) {
+            Result rs = result.copy();
+            rs.success = false;
+            rs.error = "INVALID_PARAMS";
+            App21Result(rs);
+            return;
+        }
+
+        final MainActivity m = (MainActivity) mContext;
+        m.runOnUiThread(new Runnable() {
             @Override
             public void run() {
-
                 try {
+                    Intent cInt = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(sms.getPhone())));
+                    cInt.putExtra("sms_body", sms.getBody());
 
-                    SMS sms = new Gson().fromJson(result.params, SMS.class);
+                    if (cInt.resolveActivity(m.getPackageManager()) == null) {
+                        Result rs = result.copy();
+                        rs.success = false;
+                        rs.error = "CANNOT_SEND_SMS";
+                        App21Result(rs);
+                        return;
+                    }
 
-                    SmsManager.getDefault().sendTextMessage(sms.number, null, sms.smsText, null, null);
+                    IsMe = true;
+                    m.startActivityForResult(cInt, activityResultIDManager.put(new ActivityResultID() {
+                        @Override
+                        public void run() {
+                            Result rs = result.copy();
+                            if (this.resultCode == Activity.RESULT_OK) {
+                                rs.success = true;
+                            } else {
+                                rs.success = false;
+                                rs.error = "SMS_CANCELLED";
+                            }
+                            App21Result(rs);
+                        }
+                    }));
+                } catch (ActivityNotFoundException ex) {
                     Result rs = result.copy();
-                    rs.success = true;
-
+                    rs.success = false;
+                    rs.error = "CANNOT_SEND_SMS";
                     App21Result(rs);
-                    ;
                 } catch (Exception ex) {
                     Result rs = result.copy();
                     rs.success = false;
                     rs.error = ex.getMessage();
                     App21Result(rs);
                 }
-
             }
         });
+    }
+
+    SMS parseSMSParams(String params) {
+        try {
+            SMS sms = new Gson().fromJson(params, SMS.class);
+            if (sms == null) return null;
+            if (sms.getPhone() == null || sms.getPhone().trim().isEmpty()) return null;
+            if (sms.getBody() == null) sms.smsText = "";
+            return sms;
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     void ALARM_NOTI(final Result result) {
@@ -1263,7 +1417,22 @@ class ActivityResultIDManager {
 
 class SMS {
     public String number;
+    public String phone;
     public String smsText;
+    public String body;
+    public String text;
+    public String callback;
+
+    public String getPhone() {
+        if (phone != null && !phone.trim().isEmpty()) return phone;
+        return number;
+    }
+
+    public String getBody() {
+        if (body != null) return body;
+        if (text != null) return text;
+        return smsText;
+    }
 }
 
 class Base64Require {

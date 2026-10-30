@@ -34,18 +34,19 @@ import androidx.annotation.RequiresApi;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
-import androidx.core.graphics.Insets;
 
 import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.view.View;
@@ -118,6 +119,7 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
     private ValueCallback<Uri[]> mUMA;
     private final static int FCR = 1;
     private Result resultQrCode;
+    private boolean suppressLifecycleJs = false;
 
     // End Upload Var
 
@@ -130,6 +132,10 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
 
     public Activity getActivity() {
         return this;
+    }
+
+    public void setSuppressLifecycleJs(boolean suppressLifecycleJs) {
+        this.suppressLifecycleJs = suppressLifecycleJs;
     }
 
     @Override
@@ -197,25 +203,12 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
 
                     @Override
                     public void run() {
-
-                        // Stuff that updates the UI
-                        Window w = getWindow();
-                        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-                        w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
-
-                        w.setStatusBarColor(color);
-
-                        View v = w.getDecorView();
-
-                        WindowInsetsControllerCompat controller =
-                                new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
-
-                        if (textStatusBarWhite)
-                            //controller.setAppearanceLightStatusBars(true);
-                            v.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-                        else
-                            //controller.setAppearanceLightStatusBars(false);
-                            v.setSystemUiVisibility(0);
+                        applyAppBackgroundColor(color);
+                        View webViewContainer = findViewById(R.id.webview_container);
+                        if (webViewContainer != null) {
+                            webViewContainer.setBackgroundColor(color);
+                        }
+                        applyEdgeToEdgeSystemUi(textStatusBarWhite);
                     }
                 });
             }
@@ -250,25 +243,26 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
 
 
         if (Build.VERSION.SDK_INT >= 21) {
+            if (requestCode != FCR) {
+                return;
+            }
             Uri[] results = null;
             //Check if response is positive
             if (resultCode == Activity.RESULT_OK) {
-                if (requestCode == FCR) {
-                    if (null == mUMA) {
-                        return;
+                if (intent == null) {
+                    //Capture Photo if no image available
+                    if (mCM != null) {
+                        results = new Uri[]{Uri.parse(mCM)};
                     }
-                    if (intent == null) {
-                        //Capture Photo if no image available
-                        if (mCM != null) {
-                            results = new Uri[]{Uri.parse(mCM)};
-                        }
-                    } else {
-                        String dataString = intent.getDataString();
-                        if (dataString != null) {
-                            results = new Uri[]{Uri.parse(dataString)};
-                        }
+                } else {
+                    String dataString = intent.getDataString();
+                    if (dataString != null) {
+                        results = new Uri[]{Uri.parse(dataString)};
                     }
                 }
+            }
+            if (mUMA == null) {
+                return;
             }
             mUMA.onReceiveValue(results);
             mUMA = null;
@@ -321,14 +315,14 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
     }
 
     public static int dpToPx(int dp) {
-        return (int) (dp / Resources.getSystem().getDisplayMetrics().density);
+        return (int) (dp * Resources.getSystem().getDisplayMetrics().density);
     }
 
     public int getStatusBarHeight() {
         int result = 0;
         int resourceId = getResources().getIdentifier("status_bar_height", "dimen", "android");
         if (resourceId > 0) {
-            result = dpToPx(getResources().getDimensionPixelSize(resourceId));
+            result = getResources().getDimensionPixelSize(resourceId);
         }
         return result;
     }
@@ -338,9 +332,95 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
         Resources resources = context.getResources();
         int resourceId = resources.getIdentifier("navigation_bar_height", "dimen", "android");
         if (resourceId > 0) {
-            return dpToPx(resources.getDimensionPixelSize(resourceId));
+            return resources.getDimensionPixelSize(resourceId);
         }
         return 0;
+    }
+
+    private void applyEdgeToEdgeSystemUi(boolean lightStatusBar) {
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (controller == null) {
+            return;
+        }
+
+        controller.setAppearanceLightStatusBars(lightStatusBar);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            controller.setAppearanceLightNavigationBars(lightStatusBar);
+        }
+    }
+
+    private void configureEdgeToEdgeWindow() {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+    }
+
+    private int getDefaultAppColor() {
+        return ContextCompat.getColor(this, R.color.colorApp);
+    }
+
+    private int getCurrentAppColor() {
+        String params = getKey("bgColor", null);
+        if (params != null) {
+            String[] arr = params.split(";");
+            if (arr.length > 0) {
+                try {
+                    return Color.parseColor(arr[0]);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return getDefaultAppColor();
+    }
+
+    private void applyAppBackgroundColor(int color) {
+        View content = findViewById(android.R.id.content);
+        if (content != null) {
+            content.setBackgroundColor(color);
+        }
+
+        View backgroundRoot = findViewById(R.id.layout);
+        if (backgroundRoot == null) {
+            return;
+        }
+
+        backgroundRoot.setBackgroundColor(color);
+        backgroundRoot.post(() -> {
+            int w = backgroundRoot.getWidth();
+            int h = backgroundRoot.getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+
+            int solidHeight = (int) (h * 0.2f);
+            int fadeHeight  = (int) (h * 0.2f);
+            int whiteStart  = solidHeight + fadeHeight;
+
+            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            Paint paint = new Paint();
+            paint.setStyle(Paint.Style.FILL);
+
+            paint.setColor(color);
+            canvas.drawRect(0, 0, w, solidHeight, paint);
+
+            LinearGradient gradient = new LinearGradient(
+                    0, solidHeight, 0, solidHeight + fadeHeight,
+                    color, Color.WHITE,
+                    Shader.TileMode.CLAMP
+            );
+            paint.setShader(gradient);
+            canvas.drawRect(0, solidHeight, w, solidHeight + fadeHeight, paint);
+            paint.setShader(null);
+
+            paint.setColor(Color.WHITE);
+            canvas.drawRect(0, whiteStart, w, h, paint);
+
+            backgroundRoot.setBackground(new BitmapDrawable(backgroundRoot.getResources(), bmp));
+        });
     }
 
     private Bitmap getBitmapFromAsset(String strName) throws IOException {
@@ -367,9 +447,9 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
     @SuppressLint({"ClickableViewAccessibility", "WrongViewCast"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-
-        //go
         super.onCreate(savedInstanceState);
+        configureEdgeToEdgeWindow();
+        setTitle("");
 
         SharedPreferences prefs = getSharedPreferences("AppPrefs", MODE_PRIVATE);
 
@@ -415,6 +495,7 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
 
         setContentView(R.layout.activity_main);
         FirebaseApp.initializeApp(getApplicationContext());
+        applyAppBackgroundColor(getCurrentAppColor());
 
 //        FirebaseMessaging.getInstance().getToken()
 //                .addOnCompleteListener(task -> {
@@ -432,61 +513,42 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
 //                    prefsNow.edit().putString("FirebaseNotiToken", token).apply();
 //                });
 
-
-        View root = findViewById(R.id.layout);
-        root.post(() -> {
-            int w = root.getWidth();
-            int h = root.getHeight();
-
-            int solidHeight = (int) (h * 0.2f);   // 20% hồng đặc
-            int fadeHeight  = (int) (h * 0.2f);   // 20% fade
-            int whiteStart  = solidHeight + fadeHeight; // bắt đầu vùng trắng đặc
-
-            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(bmp);
-            Paint paint = new Paint();
-            paint.setStyle(Paint.Style.FILL);
-
-            paint.setColor(ContextCompat.getColor(this, R.color.colorApp));
-            canvas.drawRect(0, 0, w, solidHeight, paint);
-
-            LinearGradient gradient = new LinearGradient(
-                    0, solidHeight, 0, solidHeight + fadeHeight,
-                    ContextCompat.getColor(this, R.color.colorApp), Color.WHITE,
-                    Shader.TileMode.CLAMP
-            );
-            paint.setShader(gradient);
-            canvas.drawRect(0, solidHeight, w, solidHeight + fadeHeight, paint);
-            paint.setShader(null);
-
-            paint.setColor(Color.WHITE);
-            canvas.drawRect(0, whiteStart, w, h, paint);
-
-            root.setBackground(new BitmapDrawable(root.getResources(), bmp));
-        });
-
-        //WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-
-
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
-
-            int left   = sys.left;
-            int top    = sys.top;
-            int right  = sys.right;
-            int bottom = Math.max(sys.bottom, ime.bottom);
-
-            v.setPadding(left, top, right, bottom);
-
-            return insets; // chỉ apply padding
-        });
+        applyEdgeToEdgeSystemUi(true);
 
 
         //loadr
 
         //
+        View root = findViewById(R.id.layout);
+        View webViewContainer = findViewById(R.id.webview_container);
+        View bottomNavigationBackground = findViewById(R.id.bottom_navigation_background);
+        ViewCompat.setOnApplyWindowInsetsListener(webViewContainer, (v, insets) -> {
+            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottom = insets.isVisible(WindowInsetsCompat.Type.ime())
+                    ? Math.max(sys.bottom, ime.bottom)
+                    : sys.bottom;
+
+            v.setPadding(sys.left, 0, sys.right, bottom);
+            ViewGroup.LayoutParams params = v.getLayoutParams();
+            if (params instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams marginParams = (ViewGroup.MarginLayoutParams) params;
+                if (marginParams.topMargin != 0) {
+                    marginParams.topMargin = 0;
+                    v.setLayoutParams(marginParams);
+                }
+            }
+            if (bottomNavigationBackground != null) {
+                bottomNavigationBackground.getLayoutParams().height = sys.bottom;
+                bottomNavigationBackground.requestLayout();
+            }
+            root.setPadding(0, sys.top, 0, 0);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(webViewContainer);
+
         wv = (WebView) this.findViewById(R.id.wv);
+        wv.setPadding(0, 0, 0, 0);
         ANDROID = new ANDROID(this);
 
         // 👉 Chỉ xoá dữ liệu nếu thực sự là cài mới (không phải update)
@@ -585,8 +647,7 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
 
         String jsonExtras = extras == null ? "{}" : gson.toJson(mapBundle(extras));
 
-        //html = html.replace("<body>", "<body><script> var ANDROID_EXTRAS =" + jsonExtras + "; document.documentElement.style.setProperty('--f7-safe-area-top', '" + getStatusBarHeight() + "px'); document.documentElement.style.setProperty('--f7-safe-area-bottom', '" + getNavigationBarHeight() + "px')</script>");
-        html = html.replace("<body>", "<body><script> var ANDROID_EXTRAS =" + jsonExtras + ";</script>");
+        html = html.replace("<body>", "<body><script> var ANDROID_EXTRAS =" + jsonExtras + "; window.ANDROID_SAFE_AREA = { top: 0, bottom: " + getNavigationBarHeight() + " }; document.documentElement.style.setProperty('--f7-safe-area-top', window.ANDROID_SAFE_AREA.top + 'px'); document.documentElement.style.setProperty('--f7-safe-area-bottom', window.ANDROID_SAFE_AREA.bottom + 'px'); document.documentElement.style.setProperty('--android-safe-area-top', window.ANDROID_SAFE_AREA.top + 'px'); document.documentElement.style.setProperty('--android-safe-area-bottom', window.ANDROID_SAFE_AREA.bottom + 'px');</script>");
 
         Log.d("jsonExtras", jsonExtras);
         //DEV Remove
@@ -668,12 +729,18 @@ public class MainActivity extends AppCompatActivity implements EasyPermissions.P
     @Override
     protected void onResume() {
         super.onResume();
+        if (suppressLifecycleJs) {
+            return;
+        }
         evalJs("AppResume()");
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        if (suppressLifecycleJs) {
+            return;
+        }
         evalJs("AppPause()");
     }
 
